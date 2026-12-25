@@ -9,6 +9,7 @@ const execFileAsync = promisify(execFile);
 const packageRoot = new URL("..", import.meta.url);
 const packageRootPath = decodeURIComponent(packageRoot.pathname).replace(/^\/(?:([A-Za-z]:))/, "$1");
 const expectedSkills = [
+  "comparing-3d-masses",
   "finalizing-replication",
   "frontend-replication",
   "inline-replication",
@@ -48,7 +49,7 @@ test("Pi metadata exposes exactly the Skill Set and no extension", async () => {
   assert.equal(packageJson.peerDependencies?.["@earendil-works/pi-coding-agent"], undefined);
 });
 
-test("all six Skills have portable discoverable frontmatter", async () => {
+test("all seven Skills have portable discoverable frontmatter", async () => {
   const skillRoot = new URL("skills/", packageRoot);
   const entries = await readdir(skillRoot, { withFileTypes: true });
   const discovered: string[] = [];
@@ -76,7 +77,7 @@ test("package-local launcher executes the packaged CLI without PATH lookup", asy
   });
 
   assert.equal(stderr, "");
-  for (const command of ["crop", "crop-multi", "annotate", "point", "colors"]) {
+  for (const command of ["crop", "crop-multi", "annotate", "point", "colors", "mesh-inspect", "mesh-diff", "mesh-slice"]) {
     assert.match(stdout, new RegExp(`\\b${command.replace("-", "\\-")}\\b`));
   }
 });
@@ -102,7 +103,7 @@ test("using-visual-primitives teaches the five vp commands and package-local fal
 
 test("replication Skills reference generic guidance without old extension tool calls", async () => {
   const family = await Promise.all(expectedSkills
-    .filter((name) => name !== "using-visual-primitives")
+    .filter((name) => name !== "using-visual-primitives" && name !== "comparing-3d-masses")
     .map(async (name) => [name, normalizeLines(await readText(`skills/${name}/SKILL.md`))] as const));
   const combined = family.map(([, skill]) => skill).join("\n");
 

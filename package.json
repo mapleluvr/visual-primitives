@@ -49,7 +49,7 @@
   },
   "scripts": {
     "build": "node scripts/build-cli.mjs",
-    "check": "npm run build && node --check dist/cli.js && node --check scripts/package-smoke.mjs && node --check scripts/release-state.mjs && node --check scripts/resolve-release-state.mjs && node --check scripts/verify-release-bootstrap.mjs && node --check scripts/verify-release-tag.mjs && node --check skills/_shared/run-vp.mjs && node --check skills/frontend-replication/scripts/run-masked-oracle-diff.mjs && node --check skills/frontend-replication/scripts/masked-oracle-diff.js && node --check src/schema.ts && node --check src/crop.ts && node --check src/phase2.ts && node --check src/cli.ts && node --check skills/frontend-replication/scripts/masked-oracle-diff.ts",
+    "check": "npm run build && node --check dist/cli.js && node --check scripts/package-smoke.mjs && node --check scripts/release-state.mjs && node --check scripts/resolve-release-state.mjs && node --check scripts/verify-release-bootstrap.mjs && node --check scripts/verify-release-tag.mjs && node --check skills/_shared/run-vp.mjs && node --check skills/frontend-replication/scripts/run-masked-oracle-diff.mjs && node --check skills/frontend-replication/scripts/masked-oracle-diff.js && node --check src/schema.ts && node --check src/crop.ts && node --check src/phase2.ts && node --check src/mesh.ts && node --check src/cli.ts && node --check skills/frontend-replication/scripts/masked-oracle-diff.ts",
     "oracle:diff": "node skills/frontend-replication/scripts/masked-oracle-diff.js",
     "package:smoke": "node scripts/package-smoke.mjs",
     "prepare": "npm run build",

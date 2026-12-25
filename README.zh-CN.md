@@ -27,10 +27,12 @@
 
 `@mapleluvr/visual-primitives` 用一个统一版本的 package 提供：
 
-- 与工作流无关的 `vp`（以及 `visual-primitives`）CLI，将明确给定的框和点转换为可检查的图像证据；
-- 六个 Agent Skills，分别覆盖通用视觉证据和前端复现工作流。
+- 与工作流无关的 `vp`（以及 `visual-primitives`）CLI，将明确给定的图像坐标和网格选区转换为可检查的视觉证据；
+- 七个 Agent Skills，覆盖图像检查、3D 网格比较和前端复现工作流。
 
-需要 Node.js 22.18 或更高版本。系统不需要常驻后台服务或隐藏的会话状态。每个命令都在本地针对提供的图像文件确定性执行，完成单次有界图像处理操作，向 `stdout` 输出结构化 JSON 回执，并立即退出。
+> **源码版说明**：三个 `mesh-*` 命令和 `comparing-3d-masses` Skill 是 `v0.2.0` 之后新增的功能。在当前源码目录执行 `npm ci`，即可按 [3D 示例](#3d-网格比较) 使用。
+
+需要 Node.js 22.18 或更高版本。系统不需要常驻后台服务或隐藏的会话状态。每次操作在本地执行，向 `stdout` 输出结构化 JSON 回执后退出。只有网格命令需要 Blender。
 
 > [!IMPORTANT]
 > `visual-primitives` 将明确的坐标转换为本地视觉证据工件（`.png` 裁剪图、带标签的预览叠加图、精确颜色采样）。它**不执行**目标检测、OCR、图像分割、自动生成边界框或盲目的 UI 推断。坐标由人类用户或具备推理能力的 Agent 提供，直接的视觉检查始终是解释所有生成工件的权威依据。
@@ -50,12 +52,12 @@
 ## 核心特性
 
 - **基于证据的检查**：根据显式坐标生成像素级精确的裁剪图和预览图，将视觉推理锚定在可验证的图像内容上，减少无依据的判断。
-- **纯本地且零后台常驻**：基于 `sharp` 和原生 `libvips` 的独立 CLI；进程内执行，零后台守护进程、零网络请求、即开即用。
+- **纯本地且零后台常驻**：图像操作通过 `sharp` 和原生 `libvips` 在进程内执行。网格操作按需启动 Blender，处理完成后退出。
 - **双坐标空间支持**：支持论文风格的千分位归一化坐标 `0..999`（遵循 *Thinking with Visual Primitives* 论文规范）与直接像素坐标。
 - **灵活的坐标几何配置**：支持标准左上原点（`top-left`）或笛卡尔左下原点（`bottom-left`，y 轴向上），支持 `left-top-right-bottom`（`ltrb`）或 `left-bottom-right-top`（`lbrt`）元组。
 - **原子级快速失败批量处理**：`vp crop-multi` 单次调用即可批量裁剪多个命名区域；若任意坐标或框体非法，立即干净中止，不产生部分残留文件。
 - **CSS 级高精色彩采样**：`vp colors` 支持采样单像素或奇数 $N \times N$ 像素色块，返回 RGB、Hex、OKLab 空间坐标及色块均值统计，辅助精准还原设计样式。
-- **跨 Harness 通用的 Agent Skill Set**：提供六个遵循开放 Agent Skills 标准的通用技能（可在各类 Agent Harness 中通用，包括 Pi、Claude Code、Cursor 等），覆盖通用视觉证据提取、Oracle Intake、单 Agent 循环、多子 Agent 编排、反馈综合与最终交付审查。
+- **跨 Harness 通用的 Agent Skill Set**：提供七个遵循开放 Agent Skills 标准的通用技能（可在各类 Agent Harness 中通用，包括 Pi、Claude Code、Cursor 等），覆盖图像检查、3D 网格比较、Oracle Intake、单 Agent 循环、多子 Agent 编排、反馈综合与最终交付审查。
 - **Masked Oracle Diff 引擎**：专用工作流辅助工具，对比 Oracle 参考设计与渲染实现，严格将纯代码绘制区域与获批的非代码图像排除项隔离。
 - **双输入模式**：为交互式 Shell 提供符合人体工程学的 CLI flags，同时支持 `--json <file|->` 以便接入机器流水线与自动化脚本。
 - **可预测的机器交互契约**：`stdout` 输出版本化 JSON 回执，`stderr` 输出人类可读摘要（可用 `--quiet` 抑制），具备固定退出码（`0` 成功，`1` 运行时/IO 错误，`2` 参数/校验错误）。
@@ -246,7 +248,20 @@ vp colors screenshot.png --point "header-bg:80,50" --patch 3
 | `vp point <image> --point <x,y> (--radius <n> \| --size <WxH>)` | 围绕显式坐标裁剪矩形或正方形邻域。 |
 | `vp colors <image> --point <[label:]x,y> ...` | 采样精确像素或色块均值（RGB、Hex、OKLab、均值统计）。 |
 
-### 通用选项
+### 3D 网格比较
+
+安装 Blender（已用 4.5 验证）。如需指定可执行文件，设置 `VP_BLENDER_PATH`。对于坐标系和尺度一致的两个模型，先检查双方的模型结构，再比较体块和截面：
+
+```bash
+node dist/cli.js mesh-inspect ref.obj
+node dist/cli.js mesh-inspect target.obj
+node dist/cli.js mesh-diff --ref ref.obj --target target.obj --out-dir diff --export-obj
+node dist/cli.js mesh-slice --ref ref.obj --target target.obj --plane "z:50%" --out-dir slices
+```
+
+结合表面热力图、差分体块图和截面图，检查 `diff/metrics.json` 中的有效重叠率 `coverage.validOverlapPct`。导出的增减体块由最近表面投影估算。选区与配准参数详见 [3D 网格规格](docs/mesh-primitives-spec.md)。
+
+### 图像命令通用选项
 
 | 选项 | 取值 | 默认值 | 描述 |
 | --- | --- | --- | --- |
@@ -334,10 +349,11 @@ Oracle 是一张真实网易云音乐桌面客户端截图（`1448x940`）——
 
 ## Skill Set
 
-本 package 包含六个遵循开放 Agent Skills 标准的通用 Skills，可在各类 Coding Agent Harness（如 Pi、Claude Code、Cursor 以及自定义 Agent 系统）中通用：
+当前源码包含七个遵循开放 Agent Skills 标准的通用 Skills，可在各类 Coding Agent Harness（如 Pi、Claude Code、Cursor 以及自定义 Agent 系统）中通用：
 
 | Skill | 定位 | 主要用途 |
 | --- | --- | --- |
+| `comparing-3d-masses` | 3D 网格比较 | 检查模型、配准网格，解读表面距离、差分体块和截面轮廓。 |
 | `using-visual-primitives` | 通用基元指南 | 核心工具选型、坐标系选择、预览标注与直接视觉检查。 |
 | `frontend-replication` | 复现总入口 | Oracle Intake、Run 工作区初始化、Manifest 配置与流程路由。 |
 | `inline-replication` | 单 Agent 复现循环 | 针对中小页面的单 Agent 端到端复现。 |
@@ -386,7 +402,7 @@ Helper 会在运行工作区中生成全套诊断证据：
 ```text
 visual-primitives/
 ├── src/                 # CLI、schema、裁剪和颜色处理
-├── skills/              # 六个 Agent Skills
+├── skills/              # 七个 Agent Skills
 │   ├── _shared/         # 包内 CLI 启动器
 │   └── frontend-replication/scripts/ # Masked Oracle Diff
 ├── scripts/             # 构建、打包冒烟和发布检查

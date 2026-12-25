@@ -15,6 +15,21 @@ import {
   type CropMultipleBoundingBoxesInput,
 } from "./phase2.ts";
 import {
+  meshDiff,
+  meshInspect,
+  meshSlice,
+  parseMeshSelector,
+  parseSlicePlane,
+  type MeshAlignMode,
+  type MeshDiffInput,
+  type MeshDiffMode,
+  type MeshInspectInput,
+  type MeshScaleMode,
+  type MeshSliceInput,
+  type MeshUnit,
+  type MeshViewPreset,
+} from "./mesh.ts";
+import {
   BOX_ORDERS,
   COORDINATE_SPACES,
   ORIGINS,
@@ -98,11 +113,14 @@ const GLOBAL_HELP = `visual-primitives ${VERSION} — visual evidence primitives
 Usage: vp <command> [options]
 
 Commands:
-  crop        Crop one bounding box from an image
-  crop-multi  Crop multiple labeled boxes from the same image (fail-fast)
-  annotate    Draw provided boxes over the image as a same-size preview
-  point       Crop a region centered on a point (requires --radius or --size)
-  colors      Sample exact colors at provided points
+  crop          Crop one bounding box from an image
+  crop-multi    Crop multiple labeled boxes from the same image (fail-fast)
+  annotate      Draw provided boxes over the image as a same-size preview
+  point         Crop a region centered on a point (requires --radius or --size)
+  colors        Sample exact colors at provided points
+  mesh-inspect  Inspect a 3D asset (objects, collections, materials, outline shells)
+  mesh-diff     3D geometric diff: signed surface heatmap & +/- delta mass volumes
+  mesh-slice    3D cross-section contour overlay along explicit planes
 
 Common options:
   -i, --image <path>       Source image (or first positional argument)
@@ -204,6 +222,72 @@ Examples:
   vp colors scene.png --patch 3 \\
     --point "header-bg:130,40" --point "cta-button:620,340"
   vp colors --json input.json`,
+  "mesh-inspect": `Usage: vp mesh-inspect <file> [options]
+
+Inspect a 3D asset (.blend, .glb, .gltf, .fbx, .obj, .stl, .ply) and return an
+inventory of mesh objects, collections, material slots, shape keys, vertex groups,
+and inverted-hull outline modifiers.
+
+Options:
+      --blender <path>   Path to Blender 4.x executable (or set VP_BLENDER_PATH)
+      --compact          Print compact JSON
+  -q, --quiet            Suppress stderr summary
+  -h, --help             Show this help
+
+Examples:
+  vp mesh-inspect model.blend
+  vp mesh-inspect character.glb`,
+  "mesh-diff": `Usage: vp mesh-diff --ref <selector> --target <selector> --out-dir <dir> [options]
+
+Compute 3D signed surface distances and/or extract standalone positive (+MASS) and
+negative (-MASS) differential 3D volumes via Blender Workbench.
+
+Selector syntax:
+  <path>[#obj=A,B&col=C&mat=Sub&z=min,max&y=min,max&x=min,max&space=world|local&rest=1&axis=identity|unity-ba&outline=strip|keep]
+
+Options:
+      --ref <selector>           Reference 3D mesh selector (required)
+      --target <selector>        Target 3D mesh selector (required)
+  -o, --out-dir <dir>            Output directory for sheets & metrics.json (required)
+      --mode <mode>              surface | mass | both (default: both)
+      --scale-mode <mode>        native | landmarks | icp (default: native)
+      --align <mode>             none | centroid (for native scale-mode, default: none)
+      --ref-landmarks <json>     JSON object mapping landmark name -> [x,y,z] or mesh object name
+      --target-landmarks <json>  JSON object mapping landmark name -> [x,y,z] or mesh object name
+      --scale-lock <lmA,lmB>     Lock landmark scale to distance ratio between two landmarks (e.g. eye_L,eye_R)
+      --unit <unit>              mm | pct (pct requires --scale-lock, default: mm)
+      --clamp <num>              Colorbar clamp in display unit (default: auto from P95)
+      --threshold <num>          Delta mass extraction threshold in display unit (default: auto)
+      --no-overlap-mask          Disable boundary/normal coverage filtering
+      --views <preset>           standard | head (default: standard)
+      --resolution <px>          Per-view render resolution (default: 512)
+      --export-obj               Export positive_delta_mass.obj and negative_delta_mass.obj
+      --blender <path>           Path to Blender 4.x executable (or set VP_BLENDER_PATH)
+      --json <file|->            Read full input as JSON
+      --compact                  Print compact JSON
+  -q, --quiet                    Suppress stderr summary
+
+Examples:
+  vp mesh-diff --ref "Heads.blend#obj=Contour • Plum" --target "Heads.blend#obj=Contour • Mallow" --out-dir diff_out
+  vp mesh-diff --ref "ref.glb#mat=Face&space=local&axis=unity-ba" --target "custom.blend#obj=Contour" --scale-mode icp --mode mass --export-obj --out-dir mass_out`,
+  "mesh-slice": `Usage: vp mesh-slice --ref <selector> --target <selector> --out-dir <dir> [options]
+
+Compute exact plane-triangle cross-section contour overlays between two 3D meshes.
+
+Options:
+      --ref <selector>           Reference 3D mesh selector (required)
+      --target <selector>        Target 3D mesh selector (required)
+  -o, --out-dir <dir>            Output directory for slices_sheet.png & slices.json (required)
+      --plane <[label=]axis:val[%]>  Slice plane (repeatable, e.g. z:30%, z:52%, x:50%, z:44)
+      --scale-mode <mode>        native | landmarks | icp (default: native)
+      --align <mode>             none | centroid (for native scale-mode, default: none)
+      --ref-landmarks <json>     JSON object mapping landmark name -> [x,y,z] or mesh object name
+      --target-landmarks <json>  JSON object mapping landmark name -> [x,y,z] or mesh object name
+      --scale-lock <lmA,lmB>     Lock landmark scale to distance ratio between two landmarks
+      --blender <path>           Path to Blender 4.x executable (or set VP_BLENDER_PATH)
+      --json <file|->            Read full input as JSON
+      --compact                  Print compact JSON
+  -q, --quiet                    Suppress stderr summary`,
 };
 
 function usageError(command: string, message: string): UsageError {
@@ -751,12 +835,224 @@ async function runColors(argv: string[]): Promise<unknown> {
   }, TOOL_CWD);
 }
 
+function parseLandmarksJson(raw: string | undefined, flag: string): Record<string, [number, number, number] | string> | undefined {
+  if (!raw) return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (err) {
+    throw new UsageError(`${flag} must be valid JSON: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    throw new UsageError(`${flag} must be a JSON object mapping landmark names to [x,y,z] or object names`);
+  }
+  return parsed as Record<string, [number, number, number] | string>;
+}
+
+function parseScaleLock(raw: string | undefined): [string, string] | undefined {
+  if (!raw) return undefined;
+  const parts = raw.split(",").map((s) => s.trim()).filter(Boolean);
+  if (parts.length !== 2) {
+    throw new UsageError(`--scale-lock must have two comma-separated landmark names, e.g. "eye_L,eye_R"`);
+  }
+  return [parts[0], parts[1]];
+}
+
+function parseMeshEnum<T extends string>(val: string | undefined, allowed: readonly T[], flag: string): T | undefined {
+  if (val === undefined) return undefined;
+  if (!allowed.includes(val as T)) {
+    throw new UsageError(`invalid ${flag} "${val}"; expected one of: ${allowed.join(", ")}`);
+  }
+  return val as T;
+}
+
+async function runMeshInspect(argv: string[]): Promise<unknown> {
+  const { values, positionals } = parseArgs({
+    args: argv,
+    allowPositionals: true,
+    strict: true,
+    options: {
+      blender: { type: "string" },
+      json: { type: "string" },
+      compact: { type: "boolean" },
+      quiet: { type: "boolean", short: "q" },
+      help: { type: "boolean", short: "h" },
+      version: { type: "boolean", short: "v" },
+    },
+  });
+  outputState.compact = Boolean(values.compact);
+  outputState.quiet = Boolean(values.quiet);
+  if (values.help) return COMMAND_HELP["mesh-inspect"];
+  if (values.version) return VERSION;
+  if (values.json) {
+    const payload = await readJsonInput(values.json);
+    return meshInspect(payload as MeshInspectInput);
+  }
+  const filePath = positionals[0];
+  if (!filePath) throw usageError("mesh-inspect", "missing <file>");
+  return meshInspect({ path: filePath, blenderPath: values.blender });
+}
+
+async function runMeshDiff(argv: string[]): Promise<unknown> {
+  const { values } = parseArgs({
+    args: argv,
+    allowPositionals: true,
+    strict: true,
+    options: {
+      ref: { type: "string" },
+      target: { type: "string" },
+      "out-dir": { type: "string", short: "o" },
+      mode: { type: "string" },
+      "scale-mode": { type: "string" },
+      align: { type: "string" },
+      "ref-landmarks": { type: "string" },
+      "target-landmarks": { type: "string" },
+      "scale-lock": { type: "string" },
+      unit: { type: "string" },
+      clamp: { type: "string" },
+      threshold: { type: "string" },
+      "no-overlap-mask": { type: "boolean" },
+      views: { type: "string" },
+      resolution: { type: "string" },
+      "export-obj": { type: "boolean" },
+      blender: { type: "string" },
+      json: { type: "string" },
+      compact: { type: "boolean" },
+      quiet: { type: "boolean", short: "q" },
+      help: { type: "boolean", short: "h" },
+      version: { type: "boolean", short: "v" },
+    },
+  });
+  outputState.compact = Boolean(values.compact);
+  outputState.quiet = Boolean(values.quiet);
+  if (values.help) return COMMAND_HELP["mesh-diff"];
+  if (values.version) return VERSION;
+  if (values.json) {
+    const payload = await readJsonInput(values.json);
+    return meshDiff(payload as MeshDiffInput);
+  }
+
+  const missing: string[] = [];
+  if (!values.ref) missing.push("--ref <selector>");
+  if (!values.target) missing.push("--target <selector>");
+  if (!values["out-dir"]) missing.push("--out-dir <dir>");
+  if (missing.length > 0) throw usageError("mesh-diff", `missing ${missing.join(", ")}`);
+
+  let refSel;
+  let tgtSel;
+  try {
+    refSel = parseMeshSelector(values.ref!);
+    tgtSel = parseMeshSelector(values.target!);
+  } catch (err) {
+    throw new UsageError(err instanceof Error ? err.message : String(err));
+  }
+  const refLm = parseLandmarksJson(values["ref-landmarks"], "--ref-landmarks");
+  const tgtLm = parseLandmarksJson(values["target-landmarks"], "--target-landmarks");
+  if (refLm) refSel.landmarks = refLm;
+  if (tgtLm) tgtSel.landmarks = tgtLm;
+
+  const mode = parseMeshEnum<MeshDiffMode>(values.mode, ["surface", "mass", "both"], "--mode");
+  const scaleMode = parseMeshEnum<MeshScaleMode>(values["scale-mode"], ["native", "landmarks", "icp"], "--scale-mode");
+  const alignMode = parseMeshEnum<MeshAlignMode>(values.align, ["none", "centroid"], "--align");
+  const unit = parseMeshEnum<MeshUnit>(values.unit, ["mm", "pct"], "--unit");
+  const views = parseMeshEnum<MeshViewPreset>(values.views, ["standard", "head"], "--views");
+  const clamp = parseOptionalNumber(values.clamp, "--clamp");
+  const threshold = parseOptionalNumber(values.threshold, "--threshold");
+  const resolution = parseOptionalNumber(values.resolution, "--resolution");
+
+  return meshDiff({
+    ref: refSel,
+    target: tgtSel,
+    outDir: values["out-dir"]!,
+    mode,
+    scaleMode,
+    alignMode,
+    scaleLock: parseScaleLock(values["scale-lock"]),
+    unit,
+    clamp,
+    threshold,
+    overlapMask: values["no-overlap-mask"] ? false : true,
+    views,
+    resolution,
+    exportObj: Boolean(values["export-obj"]),
+    blenderPath: values.blender,
+  });
+}
+
+async function runMeshSlice(argv: string[]): Promise<unknown> {
+  const { values } = parseArgs({
+    args: argv,
+    allowPositionals: true,
+    strict: true,
+    options: {
+      ref: { type: "string" },
+      target: { type: "string" },
+      "out-dir": { type: "string", short: "o" },
+      plane: { type: "string", multiple: true },
+      "scale-mode": { type: "string" },
+      align: { type: "string" },
+      "ref-landmarks": { type: "string" },
+      "target-landmarks": { type: "string" },
+      "scale-lock": { type: "string" },
+      blender: { type: "string" },
+      json: { type: "string" },
+      compact: { type: "boolean" },
+      quiet: { type: "boolean", short: "q" },
+      help: { type: "boolean", short: "h" },
+      version: { type: "boolean", short: "v" },
+    },
+  });
+  outputState.compact = Boolean(values.compact);
+  outputState.quiet = Boolean(values.quiet);
+  if (values.help) return COMMAND_HELP["mesh-slice"];
+  if (values.version) return VERSION;
+  if (values.json) {
+    const payload = await readJsonInput(values.json);
+    return meshSlice(payload as MeshSliceInput);
+  }
+
+  const missing: string[] = [];
+  if (!values.ref) missing.push("--ref <selector>");
+  if (!values.target) missing.push("--target <selector>");
+  if (!values["out-dir"]) missing.push("--out-dir <dir>");
+  if (missing.length > 0) throw usageError("mesh-slice", `missing ${missing.join(", ")}`);
+
+  let refSel;
+  let tgtSel;
+  let planes;
+  try {
+    refSel = parseMeshSelector(values.ref!);
+    tgtSel = parseMeshSelector(values.target!);
+    planes = values.plane?.map(parseSlicePlane);
+  } catch (err) {
+    throw new UsageError(err instanceof Error ? err.message : String(err));
+  }
+  const refLm = parseLandmarksJson(values["ref-landmarks"], "--ref-landmarks");
+  const tgtLm = parseLandmarksJson(values["target-landmarks"], "--target-landmarks");
+  if (refLm) refSel.landmarks = refLm;
+  if (tgtLm) tgtSel.landmarks = tgtLm;
+
+  return meshSlice({
+    ref: refSel,
+    target: tgtSel,
+    outDir: values["out-dir"]!,
+    planes,
+    scaleMode: parseMeshEnum<MeshScaleMode>(values["scale-mode"], ["native", "landmarks", "icp"], "--scale-mode"),
+    alignMode: parseMeshEnum<MeshAlignMode>(values.align, ["none", "centroid"], "--align"),
+    scaleLock: parseScaleLock(values["scale-lock"]),
+    blenderPath: values.blender,
+  });
+}
+
 const COMMANDS: Record<string, (argv: string[]) => Promise<unknown>> = {
   crop: runCrop,
   "crop-multi": runCropMulti,
   annotate: runAnnotate,
   point: runPoint,
   colors: runColors,
+  "mesh-inspect": runMeshInspect,
+  "mesh-diff": runMeshDiff,
+  "mesh-slice": runMeshSlice,
 };
 
 function summarize(command: string, details: any): string | undefined {
@@ -778,6 +1074,14 @@ function summarize(command: string, details: any): string | undefined {
         const swatch = COLOR_ENABLED ? `\x1b[48;2;${sample.rgb.r};${sample.rgb.g};${sample.rgb.b}m  \x1b[0m ` : "";
         return `${swatch}${sample.label ?? `point-${sample.index + 1}`}=${sample.hex}`;
       }).join("  ")}`;
+    case "mesh-inspect":
+      return `inspected ${details.meshCount} meshes in ${details.path}`;
+    case "mesh-diff": {
+      const arts = Object.values(details.artifacts ?? {}).join(", ");
+      return `mesh-diff (${details.mode}, overlap ${details.coverage?.validOverlapPct}%) → ${arts}`;
+    }
+    case "mesh-slice":
+      return `mesh-slice (${details.slices?.length ?? 0} planes) → ${details.artifacts?.slicesSheet ?? ""}`;
     default:
       return undefined;
   }

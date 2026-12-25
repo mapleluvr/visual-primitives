@@ -1,4 +1,4 @@
-import { chmod, mkdir } from "node:fs/promises";
+import { chmod, copyFile, mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
@@ -32,3 +32,9 @@ for (const item of outputs) {
   });
   if (item.executable) await chmod(item.output, 0o755);
 }
+
+// Copy Blender geometry backend alongside dist/cli.js so packaged CLI is self-contained
+await copyFile(
+  new URL("src/mesh_backend.py", packageRoot),
+  new URL("dist/mesh_backend.py", packageRoot),
+);

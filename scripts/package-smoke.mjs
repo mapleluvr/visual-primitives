@@ -11,6 +11,7 @@ const packageRoot = new URL("../", import.meta.url);
 const packageRootPath = decodeURIComponent(packageRoot.pathname).replace(/^\/(?:([A-Za-z]:))/, "$1");
 const npmCommand = process.platform === "win32" ? "npm.cmd" : "npm";
 const expectedSkills = [
+  "comparing-3d-masses",
   "finalizing-replication",
   "frontend-replication",
   "inline-replication",
@@ -47,6 +48,7 @@ async function assertArtifactEntries(files) {
     "README.zh-CN.md",
     "RELEASE.md",
     "dist/cli.js",
+    "dist/mesh_backend.py",
     "package.json",
     "skills/_shared/run-vp.mjs",
     ...expectedSkills.map((skill) => `skills/${skill}/SKILL.md`),
@@ -123,6 +125,9 @@ try {
   const launcherEnv = { ...process.env, PATH: "" };
   const help = await runNode(launcher, ["--help"], { cwd: installDir, env: launcherEnv });
   assert.match(help.stdout, /crop-multi/);
+  assert.match(help.stdout, /mesh-inspect/);
+  assert.match(help.stdout, /mesh-diff/);
+  assert.match(help.stdout, /mesh-slice/);
   const launcherCrop = join(installDir, "launcher-crop.png");
   const launcherResult = await runNode(launcher, [
     "crop", fixture, "--space", "pixel", "--box", "2,2,10,10", "--out", launcherCrop,

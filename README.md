@@ -27,12 +27,12 @@
 
 `@mapleluvr/visual-primitives` ships one unified package containing:
 
-- the workflow-agnostic `vp` (and `visual-primitives`) CLI for turning explicit boxes and points into inspectable image evidence; and
-- six Agent Skills for generic visual evidence and frontend replication workflows.
+- the workflow-agnostic `vp` (and `visual-primitives`) CLI for turning explicit image coordinates and mesh selections into visual evidence; and
+- seven Agent Skills for image inspection, 3D mesh comparison and frontend replication.
 
-Node.js 22.18 or newer is required. There is no background daemon or hidden continuation session. Every command executes locally
-and deterministically against provided image files, performs one bounded image processing
-operation, prints a structured JSON receipt to `stdout`, and exits immediately.
+> **Source checkout:** The three `mesh-*` commands and `comparing-3d-masses` Skill are new since `v0.2.0`. To try them, run `npm ci` in this checkout and follow the [3D example](#3d-mesh-comparison).
+
+Node.js 22.18 or newer is required. There is no background daemon or hidden continuation session. Each operation runs locally, prints a structured JSON receipt to `stdout`, and exits. Only the mesh commands require Blender.
 
 > [!IMPORTANT]
 > `visual-primitives` turns explicit coordinates into local visual evidence artifacts (`.png`
@@ -57,8 +57,7 @@ operation, prints a structured JSON receipt to `stdout`, and exits immediately.
 
 - **Evidence-bound inspection**: generate concrete, pixel-accurate crops and previews from explicit
   coordinates to anchor visual reasoning in verifiable facts rather than hallucination.
-- **Pure local & zero daemon**: standalone CLI powered by `sharp` and native `libvips`; executes
-  in-process with zero background services, zero network calls, and instant startup.
+- **Pure local & zero daemon**: image operations run in-process with `sharp` and native `libvips`. Mesh operations launch Blender in background mode for one request.
 - **Dual coordinate spaces**: supports paper-style normalized `0..999` thousandths (following
   *Thinking with Visual Primitives*) as well as direct pixel coordinates.
 - **Flexible coordinate geometry**: supports standard top-left origin or Cartesian bottom-left
@@ -67,8 +66,8 @@ operation, prints a structured JSON receipt to `stdout`, and exits immediately.
   any coordinate or box is invalid, the operation aborts cleanly without partial files.
 - **CSS-level color precision**: `vp colors` samples points or odd $N \times N$ pixel patches,
   returning RGB, Hex, OKLab color space coordinates, and patch mean statistics for design matching.
-- **Discoverable Agent Skill Set**: six portable agent skills (compatible across agent
-  harnesses including Pi, Claude Code, Cursor, and others) covering standalone visual evidence,
+- **Discoverable Agent Skill Set**: seven portable agent skills (compatible across agent
+  harnesses including Pi, Claude Code, Cursor, and others) covering image inspection, 3D mesh comparison,
   oracle intake, parent-agent loops, subagent orchestration, verdict synthesis, and delivery review.
 - **Masked Oracle Diff engine**: dedicated workflow helper comparing oracle reference designs
   against rendered implementations, strictly isolating code-drawable UI from approved image exclusions.
@@ -268,7 +267,20 @@ or `stdin`, preserving legacy tool payload schemas and default normalized coordi
 | `vp point <image> --point <x,y> (--radius <n> \| --size <WxH>)` | Crop a rectangular region centered on an explicit coordinate. |
 | `vp colors <image> --point <[label:]x,y> ...` | Sample exact pixel or patch colors (RGB, Hex, OKLab, patch mean). |
 
-### Common Options
+### 3D mesh comparison
+
+Install Blender (tested with 4.5). Set `VP_BLENDER_PATH` to the executable if needed. For two models in the same coordinate frame and scale, inspect both files before comparing:
+
+```bash
+node dist/cli.js mesh-inspect ref.obj
+node dist/cli.js mesh-inspect target.obj
+node dist/cli.js mesh-diff --ref ref.obj --target target.obj --out-dir diff --export-obj
+node dist/cli.js mesh-slice --ref ref.obj --target target.obj --plane "z:50%" --out-dir slices
+```
+
+Check `coverage.validOverlapPct` in `diff/metrics.json` alongside the surface, mass and slice sheets. The exported meshes estimate added and removed material from nearest-surface projections. See the [mesh specification](docs/mesh-primitives-spec.md) for selectors and alignment.
+
+### Common Image Options
 
 | Option | Values | Default | Description |
 | --- | --- | --- | --- |
@@ -361,12 +373,13 @@ The visual evidence tools (`vp annotate`, `vp crop`, `masked-oracle-diff`) ident
 
 ## Skill Set
 
-The package includes six discoverable skills for agent-assisted visual engineering.
+The source tree includes seven discoverable skills for agent-assisted visual engineering.
 Built on the open Agent Skills standard, they are portable across coding agent harnesses
 (such as Pi, Claude Code, Cursor, and custom agent harnesses):
 
 | Skill | Role | Primary Use Case |
 | --- | --- | --- |
+| `comparing-3d-masses` | 3D Mesh Comparison | Inspect assets, align meshes and interpret surface distances, delta volumes and cross sections. |
 | `using-visual-primitives` | General Primitive Guidance | Core tool selection, coordinate systems, preview annotations, and direct visual inspection. |
 | `frontend-replication` | Replication Gateway | Oracle intake, run workspace creation, manifest initialization, and routing. |
 | `inline-replication` | Parent-Agent Loop | Single-agent end-to-end replication for simple to medium pages. |
@@ -418,7 +431,7 @@ The helper generates a complete diagnostic suite in the run workspace:
 ```text
 visual-primitives/
 ├── src/                 # CLI, schemas, crops and color processing
-├── skills/              # Six Agent Skills
+├── skills/              # Seven Agent Skills
 │   ├── _shared/         # Bundled CLI launcher
 │   └── frontend-replication/scripts/ # Masked Oracle Diff
 ├── scripts/             # Build, package smoke and release checks
